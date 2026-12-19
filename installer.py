@@ -7,18 +7,17 @@ import subprocess
 import urllib.request
 import winreg
 
-
 # ---------- Paths ----------
-INSTALLER_DIR   = os.path.dirname(os.path.abspath(__file__))
-APP_ENTRY       = os.path.join(INSTALLER_DIR, "hotkey_manager.py")
-MODIFIER_DIR    = os.path.join(INSTALLER_DIR, ".text_modifier")
+INSTALLER_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_ENTRY = os.path.join(INSTALLER_DIR, "hotkey_manager.py")
+MODIFIER_DIR = os.path.join(INSTALLER_DIR, ".text_modifier")
 
-EXE_NAME        = "TextModifier"
+EXE_NAME = "TextModifier"
 UNINSTALLER_NAME = "UninstallTextModifier"
-EXE_PATH        = os.path.join(INSTALLER_DIR, f"{EXE_NAME}.exe")
+EXE_PATH = os.path.join(INSTALLER_DIR, f"{EXE_NAME}.exe")
 UNINSTALLER_PATH = os.path.join(INSTALLER_DIR, f"{UNINSTALLER_NAME}.exe")
-BUILD_DIR       = os.path.join(INSTALLER_DIR, "build")
-DIST_DIR        = os.path.join(INSTALLER_DIR, "dist")
+BUILD_DIR = os.path.join(INSTALLER_DIR, "build")
+DIST_DIR = os.path.join(INSTALLER_DIR, "dist")
 UNINSTALLER_SRC = os.path.join(INSTALLER_DIR, "_uninstaller_source.py")
 
 DEBUG = "--debug" in sys.argv
@@ -30,8 +29,12 @@ def ensure_python():
     """Return a usable python command.  Download 3.12 if missing."""
     # 1. The interpreter running this script is the best candidate
     try:
-        subprocess.run([sys.executable, "--version"], check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(
+            [sys.executable, "--version"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         return sys.executable
     except Exception:
         pass
@@ -39,8 +42,12 @@ def ensure_python():
     # 2. Try PATH
     for cmd in ("python", "py"):
         try:
-            r = subprocess.run([cmd, "--version"], check=True,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            r = subprocess.run(
+                [cmd, "--version"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
             out = (r.stdout + r.stderr).decode(errors="ignore")
             if "Python 3" in out:
                 return cmd
@@ -57,12 +64,18 @@ def ensure_python():
         check=True,
     )
     try:
-        subprocess.run(["python", "--version"], check=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(
+            ["python", "--version"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         return "python"
     except Exception:
-        print("Python installed but not on PATH yet. "
-              "Please restart the installer from a fresh terminal.")
+        print(
+            "Python installed but not on PATH yet. "
+            "Please restart the installer from a fresh terminal."
+        )
         sys.exit(1)
 
 
@@ -80,7 +93,8 @@ def ensure_package(python_cmd, import_name, install_name=None):
 
     r = subprocess.run(
         [python_cmd, "-c", f"import {import_name}"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     if r.returncode == 0:
         return
@@ -88,7 +102,8 @@ def ensure_package(python_cmd, import_name, install_name=None):
     print(f"Installing {install_name}...")
     r = subprocess.run(
         [python_cmd, "-m", "pip", "install", install_name],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
     if r.returncode != 0:
         err = r.stderr.decode(errors="ignore")
@@ -98,14 +113,15 @@ def ensure_package(python_cmd, import_name, install_name=None):
 def install_dependencies(python_cmd):
     # (import_name, install_name) — install_name=None means same as import
     packages = [
-        ("pyperclip",  None),
+        ("pyperclip", None),
         ("PyInstaller", "pyinstaller"),
-        ("translate",  None),
-        ("sympy",      None),
-        ("qrcode",     "qrcode[pil]"),   # extras via install_name
-        ("win32api",   "pywin32"),       # import win32api, dist pywin32
-        ("PIL",        "pillow"),        # import PIL,      dist pillow
-        ("pynput",     None),
+        ("translate", None),
+        # ("deep_translator",  "deep-translator"),   # ← was ("translate", None)
+        ("sympy", None),
+        ("qrcode", "qrcode[pil]"),  # extras via install_name
+        ("win32api", "pywin32"),  # import win32api, dist pywin32
+        ("PIL", "pillow"),  # import PIL,      dist pillow
+        ("pynput", None),
     ]
     for import_name, install_name in packages:
         ensure_package(python_cmd, import_name, install_name)
@@ -117,7 +133,8 @@ def kill_running_instance():
     try:
         subprocess.run(
             ["taskkill", "/F", "/IM", f"{EXE_NAME}.exe"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         time.sleep(0.4)
     except Exception:
@@ -146,48 +163,62 @@ def build_main(python_cmd):
 
     hidden = [
         # Local action modules (imported by hotkey_manager.py)
-        "_key2key", "_translator", "_calculator", "_qr_coder", "_winpower",
-
+        "_key2key",
+        "_translator",
+        "_calculator",
+        "_qr_coder",
+        "_winpower",
         # pywin32 / clipboard
-        "win32clipboard", "win32api", "win32con", "win32gui",
-        "winerror", "pywintypes",
-
+        "win32clipboard",
+        "win32api",
+        "win32con",
+        "win32gui",
+        "winerror",
+        "pywintypes",
         # pynput backends — picked at runtime, not visible to static analysis
         "pynput.keyboard._win32",
         "pynput.mouse._win32",
         "pynput._util.win32",
-
         # pyperclip's Windows backend
-        "pyperclip", "pyperclip.windows",
+        "pyperclip",
+        "pyperclip.windows",
     ]
-
     collect_all = [
         "pynput",
         "pyperclip",
-        "translate",
+        "translator",
+        # "bs4",                   # ← deep_translator dependency (BeautifulSoup)
+        # "soupsieve",             # ← bs4 dependency
         "sympy",
-        "mpmath",                # sympy dependency
+        "mpmath",  # sympy dependency
         "qrcode",
         "PIL",
-        "lxml",                  # translate dependency
-        "requests",              # translate dependency
+        "lxml",  # translate dependency
+        "requests",  # translate dependency
         "urllib3",
-        "certifi",               # requests dependency (CA bundle)
+        "certifi",  # requests dependency (CA bundle)
         "charset_normalizer",
         "idna",
     ]
 
     cmd = [
-        python_cmd, "-m", "PyInstaller",
+        python_cmd,
+        "-m",
+        "PyInstaller",
         "--onefile",
         WINDOWED_FLAG,
         "--noconfirm",
         "--clean",
-        "--name", EXE_NAME,
-        "--paths", MODIFIER_DIR,
-        "--distpath", DIST_DIR,
-        "--workpath", BUILD_DIR,
-        "--specpath", INSTALLER_DIR,
+        "--name",
+        EXE_NAME,
+        "--paths",
+        MODIFIER_DIR,
+        "--distpath",
+        DIST_DIR,
+        "--workpath",
+        BUILD_DIR,
+        "--specpath",
+        INSTALLER_DIR,
     ]
     for h in hidden:
         cmd += ["--hidden-import", h]
@@ -323,15 +354,21 @@ def build_uninstaller(python_cmd):
         f.write(UNINSTALLER_SOURCE)
 
     cmd = [
-        python_cmd, "-m", "PyInstaller",
+        python_cmd,
+        "-m",
+        "PyInstaller",
         "--onefile",
         WINDOWED_FLAG,
         "--noconfirm",
         "--clean",
-        "--name", UNINSTALLER_NAME,
-        "--distpath", DIST_DIR,
-        "--workpath", BUILD_DIR,
-        "--specpath", INSTALLER_DIR,
+        "--name",
+        UNINSTALLER_NAME,
+        "--distpath",
+        DIST_DIR,
+        "--workpath",
+        BUILD_DIR,
+        "--specpath",
+        INSTALLER_DIR,
         UNINSTALLER_SRC,
     ]
     r = subprocess.run(cmd, cwd=INSTALLER_DIR)
@@ -347,7 +384,9 @@ def build_uninstaller(python_cmd):
     shutil.move(src, UNINSTALLER_PATH)
 
     size_mb = os.path.getsize(UNINSTALLER_PATH) / (1024 * 1024)
-    print(f"✓ UninstallTextModifier.exe ready ({size_mb:.1f} MB):\n  {UNINSTALLER_PATH}")
+    print(
+        f"✓ UninstallTextModifier.exe ready ({size_mb:.1f} MB):\n  {UNINSTALLER_PATH}"
+    )
 
 
 # ---------- Startup ----------
@@ -356,7 +395,8 @@ def add_to_startup(exe_path):
         key = winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\Run",
-            0, winreg.KEY_SET_VALUE,
+            0,
+            winreg.KEY_SET_VALUE,
         )
         winreg.SetValueEx(key, EXE_NAME, 0, winreg.REG_SZ, f'"{exe_path}"')
         winreg.CloseKey(key)
@@ -398,12 +438,13 @@ def main():
     # Fail fast if the source tree is incomplete
     if not os.path.exists(APP_ENTRY):
         raise FileNotFoundError(
-            f"Cannot find {APP_ENTRY}\n"
-            f"Put installer.py next to hotkey_manager.py.")
+            f"Cannot find {APP_ENTRY}\n" f"Put installer.py next to hotkey_manager.py."
+        )
     if not os.path.isdir(MODIFIER_DIR):
         raise FileNotFoundError(
             f"Cannot find {MODIFIER_DIR}\n"
-            f"Make sure the .text_modifier folder is present next to installer.py.")
+            f"Make sure the .text_modifier folder is present next to installer.py."
+        )
 
     # 1. Python
     python_cmd = ensure_python()
@@ -450,5 +491,6 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"\n❌ Installation failed: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)

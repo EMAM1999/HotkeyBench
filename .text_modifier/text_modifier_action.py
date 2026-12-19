@@ -90,17 +90,16 @@ def send_to_clipboard(data):
 
 
 if len(sys.argv) > 1:
-	
 	text = 'Error: No Text to Modify'
 
 	try:
-    		text = pyperclip.paste()
+    	text = pyperclip.paste()
 	except:
 		text = 'Error: No Text to Modify'
 
 	try:
-    		text = modify_text(text, sys.argv)
+    	result = modify_text(text, sys.argv)
 	except:
-    		text = f'Error: Cannot Modify The Text {text}'
+    	result = f'Error: Cannot Modify The Text {text}'
+	send_to_clipboard(result)
 	
-	send_to_clipboard(text)

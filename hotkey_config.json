@@ -5,14 +5,14 @@
     "<ctrl>+<shift>+t": "translate",
     "<ctrl>+<shift>+q": "qr_code",
     "<ctrl>+<shift>+m": "key2key",
-    "<ctrl>+<shift>+o": "custom:my_action",
     "<ctrl>+<shift>+h": "hibernate",
-    "<ctrl>+<shift>+/": "help"
+    "<ctrl>+<shift>+/": "help",
+    "<ctrl>+<shift>+u": "custom:my_action"
   },
   "custom_actions": {
-    "my_action": {
-      "name": "my_action",
-      "description": "",
+    "upper_case": {
+      "name": "upper_case",
+      "description": "convert english letters to UPPER CASE version",
       "needs_text": true,
       "code": "return text.upper()"
     }

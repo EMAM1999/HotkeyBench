@@ -41,6 +41,7 @@ VK_C = KeyCode(vk=0x43)
 VK_V = KeyCode(vk=0x56)
 VK_X = KeyCode(vk=0x58)
 import ctypes
+
 _user32 = ctypes.windll.user32
 
 KEYEVENTF_KEYUP = 0x0002
@@ -48,9 +49,11 @@ VK_LCONTROL = 0xA2
 VK_C = 0x43
 VK_V = 0x56
 
+
 def _send_key(vk, up=False):
-    sc = _user32.MapVirtualKeyW(vk, 0)          # hardware scancode
+    sc = _user32.MapVirtualKeyW(vk, 0)  # hardware scancode
     _user32.keybd_event(vk, sc, KEYEVENTF_KEYUP if up else 0, 0)
+
 
 def _send_ctrl_combo(vk, hold=0.06):
     """Press Ctrl+vk as a single, tightly-ordered chord."""
@@ -62,10 +65,12 @@ def _send_ctrl_combo(vk, hold=0.06):
     time.sleep(0.02)
     _send_key(VK_LCONTROL, up=True)
 
+
 def release_modifiers():
     # release both generic + left/right for Ctrl/Alt/Shift/Win
     for vk in (0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x10, 0xA0, 0xA1, 0x5B, 0x5C):
         _send_key(vk, up=True)
+
 
 def wait_for_hotkey_release(timeout=1.5):
     """Block until Ctrl/Alt/Shift/Win are all physically up."""
@@ -120,12 +125,12 @@ ACTIONS = {
 DEFAULT_CONFIG = {
     "active": False,
     "hotkeys": {
-        "<ctrl>+<alt>+m": "key2key",
-        "<ctrl>+<alt>+c": "calculate",
-        "<ctrl>+<alt>+t": "translate",
-        "<ctrl>+<alt>+q": "qr_code",
-        "<ctrl>+<alt>+p": "help",
-        "<ctrl>+<alt>+h": "hibernate",
+        "<ctrl>+<shift>+m": "key2key",
+        "<ctrl>+<shift>+c": "calculate",
+        "<ctrl>+<shift>+t": "translate",
+        "<ctrl>+<shift>+q": "qr_code",
+        "<ctrl>+<shift>+p": "help",
+        "<ctrl>+<shift>+h": "hibernate",
     },
     "custom_actions": {},
 }
@@ -193,7 +198,7 @@ def press_hotkey(*keys, delay=0.05):
 
 def _grab_selection(timeout=2.0, retries=3):
     """Send Ctrl+C and wait for the clipboard sequence to advance.
-       Retries if the copy didn't land."""
+    Retries if the copy didn't land."""
     for _ in range(retries):
         seq_before = _user32.GetClipboardSequenceNumber()
         _send_ctrl_combo(VK_C)
@@ -210,7 +215,8 @@ def _grab_selection(timeout=2.0, retries=3):
         return pyperclip.paste()
     except Exception:
         return ""
-    
+
+
 # ---------- Custom action executor ----------
 def execute_custom_action(code: str, text: str):
     """
@@ -243,6 +249,7 @@ def validate_custom_code(code: str):
 
 # ---------- Main application ----------
 from pynput.keyboard import Listener  # add this import
+
 
 class HotkeyApp:
     def __init__(self, root):
@@ -410,16 +417,38 @@ class HotkeyApp:
 
     # Physical modifier VKs (layout independent)
     _VK_LCTRL, _VK_RCTRL = 0xA2, 0xA3
-    _VK_LALT,  _VK_RALT  = 0xA4, 0xA5
+    _VK_LALT, _VK_RALT = 0xA4, 0xA5
     _VK_LSHIFT, _VK_RSHIFT = 0xA0, 0xA1
+    # --- TEMP DIAGNOSTIC — add near _current_mods ---
+    import ctypes as _ct
 
-    def _current_mods():
+    _DIAG_U32 = _ct.windll.user32
+
+    def _diag_mods(self):
+        names = [
+            ("LCtrl", 0xA2),
+            ("RCtrl", 0xA3),
+            ("LAlt", 0xA4),
+            ("RAlt", 0xA5),
+            ("LShift", 0xA0),
+            ("RShift", 0xA1),
+        ]
+        return {
+            n: bool(self._DIAG_U32.GetAsyncKeyState(vk) & 0x8000) for n, vk in names
+        }
+
+    def _current_mods(self):
+        u = _user32
+
+        def logical(vk):  # GetKeyState returns negative for "down"
+            return u.GetKeyState(vk) & 0x8000
+
         mods = set()
-        if (_user32.GetAsyncKeyState(_VK_LCTRL) | _user32.GetAsyncKeyState(_VK_RCTRL)) & 0x8000:
+        if logical(0x11) or logical(0xA2) or logical(0xA3):
             mods.add("ctrl")
-        if (_user32.GetAsyncKeyState(_VK_LALT) | _user32.GetAsyncKeyState(_VK_RALT)) & 0x8000:
+        if logical(0x12) or logical(0xA4) or logical(0xA5):
             mods.add("alt")
-        if (_user32.GetAsyncKeyState(_VK_LSHIFT) | _user32.GetAsyncKeyState(_VK_RSHIFT)) & 0x8000:
+        if logical(0x10) or logical(0xA0) or logical(0xA1):
             mods.add("shift")
         return frozenset(mods)
 
@@ -441,17 +470,17 @@ class HotkeyApp:
         """Return a layout-independent token for a pynput key."""
         vk = getattr(key, "vk", None)
         if vk is not None:
-            if 0x41 <= vk <= 0x5A:          # A–Z
+            if 0x41 <= vk <= 0x5A:  # A–Z
                 return chr(vk).lower()
-            if 0x30 <= vk <= 0x39:          # 0–9
+            if 0x30 <= vk <= 0x39:  # 0–9
                 return chr(vk)
-            if 0x70 <= vk <= 0x7B:          # F1–F12
+            if 0x70 <= vk <= 0x7B:  # F1–F12
                 return f"f{vk - 0x70 + 1}"
-            if vk == 0x20:                  # space
+            if vk == 0x20:  # space
                 return "space"
         ch = getattr(key, "char", None)
         return ch.lower() if ch else None
-    
+
     def start_listener(self):
         self.stop_listener()
         parsed = []
@@ -461,19 +490,31 @@ class HotkeyApp:
                 parsed.append((mods, key, action))
 
         MOD_KEYS = {
-            keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r,
-            keyboard.Key.alt,  keyboard.Key.alt_l,  keyboard.Key.alt_r, keyboard.Key.alt_gr,
-            keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r,
-            keyboard.Key.cmd,  keyboard.Key.cmd_l,  keyboard.Key.cmd_r,
+            keyboard.Key.ctrl,
+            keyboard.Key.ctrl_l,
+            keyboard.Key.ctrl_r,
+            keyboard.Key.alt,
+            keyboard.Key.alt_l,
+            keyboard.Key.alt_r,
+            keyboard.Key.alt_gr,
+            keyboard.Key.shift,
+            keyboard.Key.shift_l,
+            keyboard.Key.shift_r,
+            keyboard.Key.cmd,
+            keyboard.Key.cmd_l,
+            keyboard.Key.cmd_r,
         }
 
         def on_press(key):
             if key in MOD_KEYS:
                 return
             token = self._vk_to_token(key)
+            log(
+                f"on_press key={key!r} token={token!r} mods={sorted(self._current_mods())} async={self._diag_mods()}"
+            )
             if not token:
                 return
-            mods = _current_mods()
+            mods = self._current_mods()
             for req_mods, req_key, action in parsed:
                 if mods == req_mods and token == req_key:
                     self._run_action_async(action)

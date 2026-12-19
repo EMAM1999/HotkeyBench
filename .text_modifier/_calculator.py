@@ -132,8 +132,12 @@ def calculate(expr_str: str):
     try:
         normalized = normalize_expression(expr_str)
         expr = sp.sympify(normalized, evaluate=True)
+
+        # Not numeric — has variables → not a calculation
+        if expr.free_symbols:
+            return None
+
         val = sp.N(expr)
-        # Drop trailing decimals for exact integer results
         if val.is_Integer:
             return str(val)
         if val.is_Float:
@@ -143,4 +147,4 @@ def calculate(expr_str: str):
             return str(round(f, 12)).rstrip("0").rstrip(".")
         return str(val)
     except Exception:
-        return expr_str
+        return None      # ← was: return expr_str
