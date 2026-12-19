@@ -1,11 +1,20 @@
 {
   "active": true,
   "hotkeys": {
-    "<ctrl>+<alt>+m": "key2key",
-    "<ctrl>+<alt>+c": "calculate",
-    "<ctrl>+<alt>+t": "translate",
-    "<ctrl>+<alt>+q": "qr_code",
-    "<ctrl>+<alt>+p": "help",
-    "<ctrl>+<alt>+h": "hibernate"
+    "<ctrl>+<shift>+c": "calculate",
+    "<ctrl>+<shift>+t": "translate",
+    "<ctrl>+<shift>+q": "qr_code",
+    "<ctrl>+<shift>+m": "key2key",
+    "<ctrl>+<shift>+o": "custom:my_action",
+    "<ctrl>+<shift>+h": "hibernate",
+    "<ctrl>+<shift>+/": "help"
+  },
+  "custom_actions": {
+    "my_action": {
+      "name": "my_action",
+      "description": "",
+      "needs_text": true,
+      "code": "return text.upper()"
+    }
   }
 }

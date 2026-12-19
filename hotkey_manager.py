@@ -5,14 +5,76 @@ import time
 import threading
 import traceback
 from tkinter import (
-    Tk, Toplevel, Frame, Label, Button, Listbox, Scrollbar, Text,
-    StringVar, BooleanVar, messagebox, END, X, Y, LEFT, RIGHT, BOTH, W
+    Tk,
+    Toplevel,
+    Frame,
+    Label,
+    Button,
+    Listbox,
+    Scrollbar,
+    Text,
+    StringVar,
+    BooleanVar,
+    messagebox,
+    END,
+    X,
+    Y,
+    LEFT,
+    RIGHT,
+    BOTH,
+    W,
 )
 from tkinter import ttk
 
 import pyperclip
 from pynput import keyboard
 from pynput.keyboard import Controller as KeyboardController, Key
+from pynput.keyboard import KeyCode
+
+import ctypes
+
+_user32 = ctypes.windll.user32
+
+_VK_MODS = (0x11, 0x12, 0x10, 0x5B, 0x5C)  # Ctrl, Alt, Shift, LWin, RWin
+
+VK_C = KeyCode(vk=0x43)
+VK_V = KeyCode(vk=0x56)
+VK_X = KeyCode(vk=0x58)
+import ctypes
+_user32 = ctypes.windll.user32
+
+KEYEVENTF_KEYUP = 0x0002
+VK_LCONTROL = 0xA2
+VK_C = 0x43
+VK_V = 0x56
+
+def _send_key(vk, up=False):
+    sc = _user32.MapVirtualKeyW(vk, 0)          # hardware scancode
+    _user32.keybd_event(vk, sc, KEYEVENTF_KEYUP if up else 0, 0)
+
+def _send_ctrl_combo(vk, hold=0.06):
+    """Press Ctrl+vk as a single, tightly-ordered chord."""
+    _send_key(VK_LCONTROL)
+    time.sleep(0.02)
+    _send_key(vk)
+    time.sleep(hold)
+    _send_key(vk, up=True)
+    time.sleep(0.02)
+    _send_key(VK_LCONTROL, up=True)
+
+def release_modifiers():
+    # release both generic + left/right for Ctrl/Alt/Shift/Win
+    for vk in (0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x10, 0xA0, 0xA1, 0x5B, 0x5C):
+        _send_key(vk, up=True)
+
+def wait_for_hotkey_release(timeout=1.5):
+    """Block until Ctrl/Alt/Shift/Win are all physically up."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not any(_user32.GetAsyncKeyState(vk) & 0x8000 for vk in _VK_MODS):
+            return True
+        time.sleep(0.03)
+    return False
 
 
 # ---------- Paths ----------
@@ -45,14 +107,13 @@ from _calculator import calculate
 from _qr_coder import generate_qr_code
 from _winpower import hibernate
 
-
 # ---------- Constants ----------
 ACTIONS = {
-    "key2key":   "Convert English <-> Arabic (key-to-key)",
+    "key2key": "Convert English <-> Arabic (key-to-key)",
     "calculate": "Calculate math equation",
     "translate": "Translate (system language based)",
-    "qr_code":   "Generate QR code image from text",
-    "help":      "Show help",
+    "qr_code": "Generate QR code image from text",
+    "help": "Show help",
     "hibernate": "Hibernate computer",
 }
 
@@ -85,7 +146,7 @@ def set_clipboard_image(img):
 
     output = io.BytesIO()
     img.convert("RGB").save(output, "BMP")
-    data = output.getvalue()[14:]   # strip 14-byte BMP header
+    data = output.getvalue()[14:]  # strip 14-byte BMP header
     output.close()
 
     win32clipboard.OpenClipboard()
@@ -102,6 +163,7 @@ def _is_image(obj):
         return True
     try:
         from PIL import Image
+
         return isinstance(obj, Image.Image)
     except Exception:
         return False
@@ -111,13 +173,13 @@ def _is_image(obj):
 _kb = KeyboardController()
 
 
-def release_modifiers():
-    """Release Ctrl/Alt/Shift/Win so synthesized keys don't combine with them."""
-    for k in (Key.ctrl, Key.alt, Key.shift, Key.cmd):
-        try:
-            _kb.release(k)
-        except Exception:
-            pass
+# def release_modifiers():
+#     """Release Ctrl/Alt/Shift/Win so synthesized keys don't combine with them."""
+#     for k in (Key.ctrl, Key.alt, Key.shift, Key.cmd):
+#         try:
+#             _kb.release(k)
+#         except Exception:
+#             pass
 
 
 def press_hotkey(*keys, delay=0.05):
@@ -129,29 +191,26 @@ def press_hotkey(*keys, delay=0.05):
         _kb.release(k)
 
 
-def _grab_selection(timeout=1.0):
-    """Send Ctrl+C and wait until the clipboard actually changes.
-    Returns the new clipboard text, or the old one on timeout."""
+def _grab_selection(timeout=2.0, retries=3):
+    """Send Ctrl+C and wait for the clipboard sequence to advance.
+       Retries if the copy didn't land."""
+    for _ in range(retries):
+        seq_before = _user32.GetClipboardSequenceNumber()
+        _send_ctrl_combo(VK_C)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.03)
+            if _user32.GetClipboardSequenceNumber() != seq_before:
+                try:
+                    return pyperclip.paste()
+                except Exception:
+                    pass
+    # fallback — return whatever is on the clipboard
     try:
-        before = pyperclip.paste()
+        return pyperclip.paste()
     except Exception:
-        before = None
-
-    press_hotkey(Key.ctrl, "c")
-
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        time.sleep(0.05)
-        try:
-            now = pyperclip.paste()
-        except Exception:
-            continue
-        if now != before:
-            return now
-
-    return before if before is not None else ""
-
-
+        return ""
+    
 # ---------- Custom action executor ----------
 def execute_custom_action(code: str, text: str):
     """
@@ -183,6 +242,8 @@ def validate_custom_code(code: str):
 
 
 # ---------- Main application ----------
+from pynput.keyboard import Listener  # add this import
+
 class HotkeyApp:
     def __init__(self, root):
         self.root = root
@@ -235,51 +296,58 @@ class HotkeyApp:
         top.pack(fill=X, padx=12)
 
         Label(top, text="Status:", font=("Segoe UI", 11)).pack(side=LEFT)
-        self.status_label = Label(top, text="Inactive", fg="#c0392b",
-                                  font=("Segoe UI", 11, "bold"))
+        self.status_label = Label(
+            top, text="Inactive", fg="#c0392b", font=("Segoe UI", 11, "bold")
+        )
         self.status_label.pack(side=LEFT, padx=8)
 
-        self.toggle_btn = Button(top, text="Activate",
-                                 command=self.toggle_active, width=12)
+        self.toggle_btn = Button(
+            top, text="Activate", command=self.toggle_active, width=12
+        )
         self.toggle_btn.pack(side=RIGHT)
 
         Label(
             self.root,
             text="Tip: Minimising keeps hotkeys working in the background.",
-            fg="#7f8c8d", font=("Segoe UI", 9),
+            fg="#7f8c8d",
+            font=("Segoe UI", 9),
         ).pack(anchor=W, padx=14, pady=(0, 4))
 
         mid = Frame(self.root)
         mid.pack(fill=BOTH, expand=True, padx=12, pady=6)
 
-        Label(mid, text="Hotkey Mappings:",
-              font=("Segoe UI", 10, "bold")).pack(anchor=W, pady=(0, 4))
+        Label(mid, text="Hotkey Mappings:", font=("Segoe UI", 10, "bold")).pack(
+            anchor=W, pady=(0, 4)
+        )
 
         list_frame = Frame(mid)
         list_frame.pack(fill=BOTH, expand=True)
 
-        self.listbox = Listbox(list_frame, font=("Consolas", 10),
-                               activestyle="none")
+        self.listbox = Listbox(list_frame, font=("Consolas", 10), activestyle="none")
         self.listbox.pack(side=LEFT, fill=BOTH, expand=True)
 
-        scroll = Scrollbar(list_frame, orient="vertical",
-                           command=self.listbox.yview)
+        scroll = Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)
         scroll.pack(side=RIGHT, fill=Y)
         self.listbox.config(yscrollcommand=scroll.set)
 
         bot = Frame(self.root, pady=10)
         bot.pack(fill=X, padx=12)
 
-        Button(bot, text="Add Hotkey", command=self.add_hotkey,
-               width=11).pack(side=LEFT, padx=2)
-        Button(bot, text="Edit", command=self.edit_hotkey,
-               width=7).pack(side=LEFT, padx=2)
-        Button(bot, text="Remove", command=self.remove_hotkey,
-               width=7).pack(side=LEFT, padx=2)
-        Button(bot, text="Custom Actions…", command=self.manage_custom_actions,
-               width=14).pack(side=LEFT, padx=2)
-        Button(bot, text="Save & Apply", command=self.save_and_apply,
-               width=13).pack(side=RIGHT, padx=2)
+        Button(bot, text="Add Hotkey", command=self.add_hotkey, width=11).pack(
+            side=LEFT, padx=2
+        )
+        Button(bot, text="Edit", command=self.edit_hotkey, width=7).pack(
+            side=LEFT, padx=2
+        )
+        Button(bot, text="Remove", command=self.remove_hotkey, width=7).pack(
+            side=LEFT, padx=2
+        )
+        Button(
+            bot, text="Custom Actions…", command=self.manage_custom_actions, width=14
+        ).pack(side=LEFT, padx=2)
+        Button(bot, text="Save & Apply", command=self.save_and_apply, width=13).pack(
+            side=RIGHT, padx=2
+        )
 
     def refresh_list(self):
         self.listbox.delete(0, END)
@@ -340,24 +408,79 @@ class HotkeyApp:
         self.update_status()
         self.save_config()
 
+    # Physical modifier VKs (layout independent)
+    _VK_LCTRL, _VK_RCTRL = 0xA2, 0xA3
+    _VK_LALT,  _VK_RALT  = 0xA4, 0xA5
+    _VK_LSHIFT, _VK_RSHIFT = 0xA0, 0xA1
+
+    def _current_mods():
+        mods = set()
+        if (_user32.GetAsyncKeyState(_VK_LCTRL) | _user32.GetAsyncKeyState(_VK_RCTRL)) & 0x8000:
+            mods.add("ctrl")
+        if (_user32.GetAsyncKeyState(_VK_LALT) | _user32.GetAsyncKeyState(_VK_RALT)) & 0x8000:
+            mods.add("alt")
+        if (_user32.GetAsyncKeyState(_VK_LSHIFT) | _user32.GetAsyncKeyState(_VK_RSHIFT)) & 0x8000:
+            mods.add("shift")
+        return frozenset(mods)
+
+    @staticmethod
+    def _parse_hotkey_spec(hk):
+        """'<ctrl>+<alt>+m' → (frozenset({'ctrl','alt'}), 'm')"""
+        mods, key = set(), None
+        for part in hk.split("+"):
+            p = part.strip()
+            if p.startswith("<") and p.endswith(">"):
+                t = p[1:-1].lower()
+                mods.add({"control": "ctrl", "win": "cmd"}.get(t, t))
+            else:
+                key = p.lower()
+        return frozenset(mods), key
+
+    @staticmethod
+    def _vk_to_token(key):
+        """Return a layout-independent token for a pynput key."""
+        vk = getattr(key, "vk", None)
+        if vk is not None:
+            if 0x41 <= vk <= 0x5A:          # A–Z
+                return chr(vk).lower()
+            if 0x30 <= vk <= 0x39:          # 0–9
+                return chr(vk)
+            if 0x70 <= vk <= 0x7B:          # F1–F12
+                return f"f{vk - 0x70 + 1}"
+            if vk == 0x20:                  # space
+                return "space"
+        ch = getattr(key, "char", None)
+        return ch.lower() if ch else None
+    
     def start_listener(self):
         self.stop_listener()
+        parsed = []
+        for hk, action in self.config["hotkeys"].items():
+            mods, key = self._parse_hotkey_spec(hk)
+            if key:
+                parsed.append((mods, key, action))
 
-        # Release modifiers on the listener thread before spawning the worker,
-        # so the OS drains the input queue before we synthesize Ctrl+C / Ctrl+V.
-        def wrap(action):
-            def _cb():
-                release_modifiers()
-                self._run_action_async(action)
-            return _cb
-
-        hotkey_map = {
-            hk: wrap(action)
-            for hk, action in self.config["hotkeys"].items()
+        MOD_KEYS = {
+            keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r,
+            keyboard.Key.alt,  keyboard.Key.alt_l,  keyboard.Key.alt_r, keyboard.Key.alt_gr,
+            keyboard.Key.shift, keyboard.Key.shift_l, keyboard.Key.shift_r,
+            keyboard.Key.cmd,  keyboard.Key.cmd_l,  keyboard.Key.cmd_r,
         }
 
+        def on_press(key):
+            if key in MOD_KEYS:
+                return
+            token = self._vk_to_token(key)
+            if not token:
+                return
+            mods = _current_mods()
+            for req_mods, req_key, action in parsed:
+                if mods == req_mods and token == req_key:
+                    self._run_action_async(action)
+                    break
+
         try:
-            self.listener = keyboard.GlobalHotKeys(hotkey_map)
+            self.listener = Listener(on_press=on_press, suppress=False)
             self.listener.daemon = True
             self.listener.start()
         except Exception as e:
@@ -378,12 +501,10 @@ class HotkeyApp:
 
     # ---- action execution ----
     def _run_action_async(self, action):
-        threading.Thread(target=self._run_action, args=(action,),
-                         daemon=True).start()
+        threading.Thread(target=self._run_action, args=(action,), daemon=True).start()
 
     def _run_action(self, action):
         try:
-            # ---- non-text built-ins ----
             if action == "hibernate":
                 try:
                     hibernate()
@@ -393,31 +514,36 @@ class HotkeyApp:
                 return
 
             if action == "help":
-                # Snapshot config so the main thread can safely mutate it
                 snapshot = dict(self.config["hotkeys"])
                 custom_snapshot = dict(self.config["custom_actions"])
-                self.root.after(0, lambda: messagebox.showinfo(
-                    "Help", self._get_help_text(snapshot, custom_snapshot)))
+                self.root.after(
+                    0,
+                    lambda: messagebox.showinfo(
+                        "Help", self._get_help_text(snapshot, custom_snapshot)
+                    ),
+                )
                 return
 
-            # ---- resolve custom vs built-in ----
+            # ---- resolve custom vs built-in FIRST ----
             custom = None
             needs_text = True
             if action.startswith("custom:"):
                 custom = self.config["custom_actions"].get(action[7:])
                 if not custom:
                     log(f"Custom action not found: {action}")
-                    self._show_error(
-                        f"Custom action '{action[7:]}' not found.")
+                    self._show_error(f"Custom action '{action[7:]}' not found.")
                     return
                 needs_text = custom.get("needs_text", True)
 
-            # ---- grab the selection only when needed ----
+            # ---- grab the selection only ONCE ----
             text = ""
             if needs_text:
+                if not wait_for_hotkey_release(timeout=3.0):
+                    log(f"hotkey still held after 3s for {action}")
+                time.sleep(0.08)
                 release_modifiers()
-                time.sleep(0.1)
-                text = _grab_selection(timeout=1.0)
+                time.sleep(0.05)
+                text = _grab_selection()  # only one Ctrl+C
 
             # ---- run the action ----
             try:
@@ -438,12 +564,11 @@ class HotkeyApp:
                 if needs_text:
                     set_clipboard_text(f"Error: {e}")
                     time.sleep(0.2)
-                    press_hotkey(Key.ctrl, "v")
+                    _send_ctrl_combo(VK_V)
                 else:
                     self._show_error(f"Action '{action}' failed:\n{e}")
                 return
 
-            # ---- paste the result (unless None) ----
             if result is None or not needs_text:
                 return
 
@@ -453,7 +578,7 @@ class HotkeyApp:
                 set_clipboard_text(str(result))
 
             time.sleep(0.2)
-            press_hotkey(Key.ctrl, "v")
+            _send_ctrl_combo(VK_V)
 
         except Exception as e:
             log(f"Action '{action}' failed: {e}\n{traceback.format_exc()}")
@@ -497,8 +622,7 @@ class HotkeyApp:
         old_hk = keys[sel[0]]
         old_action = self.config["hotkeys"][old_hk]
 
-        dialog = HotkeyDialog(self.root, self.config,
-                              initial=(old_hk, old_action))
+        dialog = HotkeyDialog(self.root, self.config, initial=(old_hk, old_action))
         self.root.wait_window(dialog.top)
         if dialog.result:
             new_hk, new_action = dialog.result
@@ -563,53 +687,61 @@ class HotkeyDialog:
         self.top.grab_set()
         self.result = None
 
-        Label(self.top, text="Hotkey:",
-              font=("Segoe UI", 10, "bold")).pack(anchor=W, padx=20, pady=(15, 4))
+        Label(self.top, text="Hotkey:", font=("Segoe UI", 10, "bold")).pack(
+            anchor=W, padx=20, pady=(15, 4)
+        )
 
         hk_frame = Frame(self.top)
         hk_frame.pack(fill=X, padx=20)
 
-        self.hk_var = StringVar(
-            value=initial[0] if initial else "<ctrl>+<alt>+"
+        self.hk_var = StringVar(value=initial[0] if initial else "<ctrl>+<alt>+")
+        ttk.Entry(hk_frame, textvariable=self.hk_var, font=("Consolas", 10)).pack(
+            side=LEFT, fill=X, expand=True
         )
-        ttk.Entry(hk_frame, textvariable=self.hk_var,
-                  font=("Consolas", 10)).pack(side=LEFT, fill=X, expand=True)
-        Button(hk_frame, text="Record",
-               command=self.record_hotkey, width=8).pack(side=LEFT, padx=(6, 0))
+        Button(hk_frame, text="Record", command=self.record_hotkey, width=8).pack(
+            side=LEFT, padx=(6, 0)
+        )
 
         Label(
             self.top,
             text="Format: <ctrl>+<alt>+m  |  <ctrl>+<shift>+f1  |  <alt>+space",
-            fg="#7f8c8d", font=("Segoe UI", 8),
+            fg="#7f8c8d",
+            font=("Segoe UI", 8),
         ).pack(anchor=W, padx=20, pady=(4, 0))
 
-        Label(self.top, text="Action:",
-              font=("Segoe UI", 10, "bold")).pack(anchor=W, padx=20, pady=(15, 4))
-
-        self.action_var = StringVar(
-            value=initial[1] if initial else "key2key"
+        Label(self.top, text="Action:", font=("Segoe UI", 10, "bold")).pack(
+            anchor=W, padx=20, pady=(15, 4)
         )
+
+        self.action_var = StringVar(value=initial[1] if initial else "key2key")
         values = self._available_actions()
         action_menu = ttk.Combobox(
-            self.top, textvariable=self.action_var,
-            values=values, state="readonly", font=("Segoe UI", 10),
+            self.top,
+            textvariable=self.action_var,
+            values=values,
+            state="readonly",
+            font=("Segoe UI", 10),
         )
         action_menu.pack(fill=X, padx=20)
-        action_menu.bind("<<ComboboxSelected>>",
-                         lambda e: self.update_desc())
+        action_menu.bind("<<ComboboxSelected>>", lambda e: self.update_desc())
 
-        self.desc_label = Label(self.top, text="", fg="#555",
-                                wraplength=420, font=("Segoe UI", 9),
-                                justify=LEFT)
+        self.desc_label = Label(
+            self.top,
+            text="",
+            fg="#555",
+            wraplength=420,
+            font=("Segoe UI", 9),
+            justify=LEFT,
+        )
         self.desc_label.pack(anchor=W, padx=20, pady=8)
         self.update_desc()
 
         btn_frame = Frame(self.top)
         btn_frame.pack(pady=10)
-        Button(btn_frame, text="OK", command=self.ok,
-               width=12).pack(side=LEFT, padx=6)
-        Button(btn_frame, text="Cancel", command=self.cancel,
-               width=12).pack(side=LEFT, padx=6)
+        Button(btn_frame, text="OK", command=self.ok, width=12).pack(side=LEFT, padx=6)
+        Button(btn_frame, text="Cancel", command=self.cancel, width=12).pack(
+            side=LEFT, padx=6
+        )
 
         self.top.bind("<Return>", lambda e: self.ok())
         self.top.bind("<Escape>", lambda e: self.cancel())
@@ -626,8 +758,7 @@ class HotkeyDialog:
             ca = self.config.get("custom_actions", {}).get(name, {})
             text = ca.get("description") or "(custom action)"
             needs = ca.get("needs_text", True)
-            self.desc_label.config(
-                text=f"{text}\nRuns user code; needs text: {needs}")
+            self.desc_label.config(text=f"{text}\nRuns user code; needs text: {needs}")
         else:
             self.desc_label.config(text=ACTIONS.get(val, ""))
 
@@ -638,10 +769,12 @@ class HotkeyDialog:
         rec.resizable(False, False)
         rec.grab_set()
 
-        Label(rec, text="Press your hotkey combination now...",
-              font=("Segoe UI", 11)).pack(pady=(22, 8))
-        result_label = Label(rec, text="Waiting for input...",
-                             fg="#7f8c8d", font=("Consolas", 12))
+        Label(
+            rec, text="Press your hotkey combination now...", font=("Segoe UI", 11)
+        ).pack(pady=(22, 8))
+        result_label = Label(
+            rec, text="Waiting for input...", fg="#7f8c8d", font=("Consolas", 12)
+        )
         result_label.pack(pady=10)
 
         held_mods = set()
@@ -666,17 +799,17 @@ class HotkeyDialog:
             if captured["done"]:
                 return False
             try:
-                if key in (keyboard.Key.ctrl, keyboard.Key.ctrl_l,
-                           keyboard.Key.ctrl_r):
+                if key in (keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r):
                     held_mods.add("ctrl")
-                elif key in (keyboard.Key.alt, keyboard.Key.alt_l,
-                             keyboard.Key.alt_r):
+                elif key in (keyboard.Key.alt, keyboard.Key.alt_l, keyboard.Key.alt_r):
                     held_mods.add("alt")
-                elif key in (keyboard.Key.shift, keyboard.Key.shift_l,
-                             keyboard.Key.shift_r):
+                elif key in (
+                    keyboard.Key.shift,
+                    keyboard.Key.shift_l,
+                    keyboard.Key.shift_r,
+                ):
                     held_mods.add("shift")
-                elif key in (keyboard.Key.cmd, keyboard.Key.cmd_l,
-                             keyboard.Key.cmd_r):
+                elif key in (keyboard.Key.cmd, keyboard.Key.cmd_l, keyboard.Key.cmd_r):
                     held_mods.add("cmd")
                 else:
                     if hasattr(key, "char") and key.char:
@@ -685,8 +818,7 @@ class HotkeyDialog:
                         k = f"<{str(key).replace('Key.', '')}>"
 
                     mods = sorted(held_mods)
-                    hk = ("+".join(f"<{m}>" for m in mods) + f"+{k}") \
-                        if mods else k
+                    hk = ("+".join(f"<{m}>" for m in mods) + f"+{k}") if mods else k
 
                     captured["done"] = True
                     # Bounce back to the Tk main thread — pynput's thread must
@@ -745,8 +877,9 @@ class CustomActionsDialog:
         self.top.minsize(480, 320)
         self.top.grab_set()
 
-        Label(self.top, text="Custom Actions:",
-              font=("Segoe UI", 10, "bold")).pack(anchor=W, padx=14, pady=(12, 4))
+        Label(self.top, text="Custom Actions:", font=("Segoe UI", 10, "bold")).pack(
+            anchor=W, padx=14, pady=(12, 4)
+        )
 
         frame = Frame(self.top)
         frame.pack(fill=BOTH, expand=True, padx=12)
@@ -759,10 +892,12 @@ class CustomActionsDialog:
 
         bar = Frame(self.top)
         bar.pack(fill=X, padx=12, pady=8)
-        Button(bar, text="Add",    command=self.add,    width=8).pack(side=LEFT, padx=2)
-        Button(bar, text="Edit",   command=self.edit,   width=8).pack(side=LEFT, padx=2)
+        Button(bar, text="Add", command=self.add, width=8).pack(side=LEFT, padx=2)
+        Button(bar, text="Edit", command=self.edit, width=8).pack(side=LEFT, padx=2)
         Button(bar, text="Remove", command=self.remove, width=8).pack(side=LEFT, padx=2)
-        Button(bar, text="Close",  command=self.top.destroy, width=8).pack(side=RIGHT, padx=2)
+        Button(bar, text="Close", command=self.top.destroy, width=8).pack(
+            side=RIGHT, padx=2
+        )
 
         self.refresh()
 
@@ -791,8 +926,7 @@ class CustomActionsDialog:
         if sel[0] >= len(names):
             return
         name = names[sel[0]]
-        dlg = CustomActionEditor(
-            self.top, (name, self.config["custom_actions"][name]))
+        dlg = CustomActionEditor(self.top, (name, self.config["custom_actions"][name]))
         self.top.wait_window(dlg.top)
         if dlg.result:
             new_name, data = dlg.result
@@ -833,32 +967,38 @@ class CustomActionEditor:
         Label(frm, text="Name (identifier):").grid(row=0, column=0, sticky=W)
         self.name_var = StringVar(value=initial[0] if initial else "my_action")
         ttk.Entry(frm, textvariable=self.name_var, width=30).grid(
-            row=0, column=1, padx=8, pady=3, sticky=W)
+            row=0, column=1, padx=8, pady=3, sticky=W
+        )
 
         Label(frm, text="Description:").grid(row=1, column=0, sticky=W)
         self.desc_var = StringVar(
-            value=(initial[1].get("description", "") if initial else ""))
+            value=(initial[1].get("description", "") if initial else "")
+        )
         ttk.Entry(frm, textvariable=self.desc_var, width=42).grid(
-            row=1, column=1, padx=8, pady=3, sticky=W)
+            row=1, column=1, padx=8, pady=3, sticky=W
+        )
 
         self.needs_var = BooleanVar(
-            value=initial[1].get("needs_text", True) if initial else True)
+            value=initial[1].get("needs_text", True) if initial else True
+        )
         ttk.Checkbutton(
-            frm, text="Needs selected text (otherwise run-only)",
+            frm,
+            text="Needs selected text (otherwise run-only)",
             variable=self.needs_var,
         ).grid(row=2, column=0, columnspan=2, sticky=W, pady=6)
 
-        Label(self.top, text="Python code  (use `text` for the selection):",
-              font=("Segoe UI", 9, "bold")).pack(anchor=W, padx=14, pady=(8, 2))
+        Label(
+            self.top,
+            text="Python code  (use `text` for the selection):",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor=W, padx=14, pady=(8, 2))
 
         code_frame = Frame(self.top)
         code_frame.pack(fill=BOTH, expand=True, padx=14, pady=(0, 6))
 
-        self.code_text = Text(code_frame, font=("Consolas", 10),
-                              wrap="word", undo=True)
+        self.code_text = Text(code_frame, font=("Consolas", 10), wrap="word", undo=True)
         self.code_text.pack(side=LEFT, fill=BOTH, expand=True)
-        csb = Scrollbar(code_frame, orient="vertical",
-                        command=self.code_text.yview)
+        csb = Scrollbar(code_frame, orient="vertical", command=self.code_text.yview)
         csb.pack(side=RIGHT, fill=Y)
         self.code_text.config(yscrollcommand=csb.set)
 
@@ -870,15 +1010,19 @@ class CustomActionEditor:
         hint = Label(
             self.top,
             text="Return a str (pasted as text), a PIL/qrcode image "
-                 "(pasted as image), or None (just run, nothing pasted).",
-            fg="#7f8c8d", font=("Segoe UI", 8), wraplength=560, justify=LEFT,
+            "(pasted as image), or None (just run, nothing pasted).",
+            fg="#7f8c8d",
+            font=("Segoe UI", 8),
+            wraplength=560,
+            justify=LEFT,
         )
         hint.pack(anchor=W, padx=14, pady=(0, 4))
 
         bar = Frame(self.top)
         bar.pack(fill=X, padx=14, pady=8)
-        Button(bar, text="Test (uses current clipboard)",
-               command=self.test_code).pack(side=LEFT)
+        Button(bar, text="Test (uses current clipboard)", command=self.test_code).pack(
+            side=LEFT
+        )
         Button(bar, text="OK", command=self.ok, width=10).pack(side=RIGHT, padx=4)
         Button(bar, text="Cancel", command=self.cancel, width=10).pack(side=RIGHT)
 
@@ -904,8 +1048,9 @@ class CustomActionEditor:
     def ok(self):
         name = self.name_var.get().strip()
         if not name or not name.isidentifier():
-            messagebox.showerror("Invalid name",
-                                 "Name must be a valid Python identifier.")
+            messagebox.showerror(
+                "Invalid name", "Name must be a valid Python identifier."
+            )
             return
         code = self.code_text.get("1.0", "end-1c")
         try:
@@ -913,12 +1058,15 @@ class CustomActionEditor:
         except SyntaxError as e:
             messagebox.showerror("Syntax error", str(e))
             return
-        self.result = (name, {
-            "name": name,
-            "description": self.desc_var.get().strip(),
-            "needs_text": self.needs_var.get(),
-            "code": code,
-        })
+        self.result = (
+            name,
+            {
+                "name": name,
+                "description": self.desc_var.get().strip(),
+                "needs_text": self.needs_var.get(),
+                "code": code,
+            },
+        )
         self.top.destroy()
 
     def cancel(self):
