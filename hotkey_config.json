@@ -1,0 +1,11 @@
+{
+  "active": true,
+  "hotkeys": {
+    "<ctrl>+<alt>+m": "key2key",
+    "<ctrl>+<alt>+c": "calculate",
+    "<ctrl>+<alt>+t": "translate",
+    "<ctrl>+<alt>+q": "qr_code",
+    "<ctrl>+<alt>+p": "help",
+    "<ctrl>+<alt>+h": "hibernate"
+  }
+}
