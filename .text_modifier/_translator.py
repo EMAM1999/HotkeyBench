@@ -30,11 +30,14 @@ def _detect_languages():
         0x0809: "en",  # English (UK)
         0x0401: "ar",  # Arabic (Saudi Arabia)
         0x0C01: "ar",  # Arabic (Egypt)
+        
+        0x0407: "ge",  # German
+        0x040C: "fr",  # French
     }
 
     lang = mapping.get(lang_id, "ar")  # default Arabic
 
-    return ("en", "ar") if lang == "ar" else ("ar", "en")
+    return ("en", "ar") if lang == "ar" else (lang, "en")
 
 
 def _split_text(text, max_len=400):
@@ -73,7 +76,8 @@ def translate(text):
         try:
             translated = translator.translate(chunk)
         except Exception as e:
-            translated = chunk  # fallback = keep original
+            log(f"translate chunk failed: {e}")
+            translated = f"[translate error: {type(e).__name__}]"
         result_parts.append(translated)
 
     return " ".join(result_parts)
