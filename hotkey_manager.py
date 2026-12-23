@@ -577,8 +577,11 @@ class HotkeyApp:
                 needs_text = custom.get("needs_text", True)
 
             # ---- grab the selection only ONCE ----
+            print("====== 0")
             text = ""
+            print(text)
             if needs_text:
+                print("====== 1")
                 if not wait_for_hotkey_release(timeout=3.0):
                     log(f"hotkey still held after 3s for {action}")
                 time.sleep(0.08)
@@ -590,6 +593,8 @@ class HotkeyApp:
             try:
                 if custom is not None:
                     result = execute_custom_action(custom["code"], text)
+                    print(result)
+                    print("==========")
                 elif action == "key2key":
                     result = auto_convert(text)
                 elif action == "calculate":
